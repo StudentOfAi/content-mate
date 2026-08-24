@@ -171,7 +171,5 @@ def run_scraper(config: dict):
 
 
 if __name__ == "__main__":
-    from config import get_airtable_token, load_config
-    token = get_airtable_token()
-    cfg = load_config(token)
-    run_scraper(cfg)
+    from config import load_config
+    run_scraper(load_config())

@@ -370,7 +370,5 @@ def run_publisher(config: dict):
 
 
 if __name__ == "__main__":
-    from config import get_airtable_token, load_config
-    token = get_airtable_token()
-    cfg = load_config(token)
-    run_publisher(cfg)
+    from config import load_config
+    run_publisher(load_config())

@@ -827,10 +827,7 @@ def run_creator(config: dict, idea_record_id: str = None):
 
 if __name__ == "__main__":
     import sys
-    from config import get_airtable_token, load_config
-
-    token = get_airtable_token()
-    cfg = load_config(token)
+    from config import load_config
 
     idea_id = sys.argv[1] if len(sys.argv) > 1 else None
-    run_creator(cfg, idea_id)
+    run_creator(load_config(), idea_id)

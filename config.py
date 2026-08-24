@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
 """
 Content Mate v2.2 — Config Module
-Reads all configuration from the Airtable Setup table.
-No .env files needed — everything lives in Airtable.
+Reads runtime configuration from the Airtable Setup table.
+
+Only three settings are needed locally (environment variables, or a .env
+file in the project root):
+
+    AIRTABLE_PERSONAL_ACCESS_TOKEN  Airtable PAT with access to your base
+    AIRTABLE_BASE_ID                Base that contains the Setup table
+    AIRTABLE_SETUP_TABLE_ID         Table ID of the Setup table
+
+Everything else (API keys, table IDs, publishing account IDs) is read
+from the Setup table itself. See README.md for the full schema.
 """
 
 import json
+import os
 import ssl
 import certifi
 from urllib.request import Request, urlopen
@@ -16,10 +26,53 @@ PROJECT_DIR = Path(__file__).resolve().parent
 VIDEOS_DIR = PROJECT_DIR / "videos"
 VIDEOS_DIR.mkdir(exist_ok=True)
 
-# The master Airtable token is the only thing needed locally.
-# Everything else is read from the Setup table.
-MASTER_BASE_ID = "app6WxflNXVKtRJBz"
-SETUP_TABLE_ID = "tblcLYW2ffvj8IMa0"
+REQUIRED_ENV_VARS = (
+    "AIRTABLE_PERSONAL_ACCESS_TOKEN",
+    "AIRTABLE_BASE_ID",
+    "AIRTABLE_SETUP_TABLE_ID",
+)
+
+
+def _read_dotenv(env_path: Path) -> dict:
+    """Parse simple KEY=VALUE lines from a .env file."""
+    values = {}
+    if not env_path.exists():
+        return values
+    with open(env_path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            values[key.strip()] = value.strip()
+    return values
+
+
+def get_settings() -> dict:
+    """Resolve required settings from the environment (or ./.env).
+
+    Returns {"token", "base_id", "setup_table_id"}.
+    Fails fast with a clear error listing every missing variable.
+    """
+    dotenv = _read_dotenv(PROJECT_DIR / ".env")
+    resolved = {name: os.environ.get(name) or dotenv.get(name) for name in REQUIRED_ENV_VARS}
+    missing = [name for name, value in resolved.items() if not value]
+    if missing:
+        raise RuntimeError(
+            "Missing required configuration: " + ", ".join(missing) + ".\n"
+            "Set these as environment variables or in a .env file in the "
+            "project root:\n"
+            "  AIRTABLE_PERSONAL_ACCESS_TOKEN  (your Airtable PAT)\n"
+            "  AIRTABLE_BASE_ID                (e.g. appXXXXXXXXXXXXXX)\n"
+            "  AIRTABLE_SETUP_TABLE_ID         (e.g. tblXXXXXXXXXXXXXX)\n"
+            "See README.md for details, or try the no-network demo:\n"
+            "  python3 content_mate.py status --dry-run"
+        )
+    return {
+        "token": resolved["AIRTABLE_PERSONAL_ACCESS_TOKEN"],
+        "base_id": resolved["AIRTABLE_BASE_ID"],
+        "setup_table_id": resolved["AIRTABLE_SETUP_TABLE_ID"],
+    }
 
 
 def _api_get(url, headers=None):
@@ -39,20 +92,13 @@ def _api_request(url, data=None, method="GET", headers=None):
     return json.loads(resp.read())
 
 
-def load_config(airtable_token: str) -> dict:
-    """Load config from the Setup table. Returns a flat dict of all fields."""
-    url = f"https://api.airtable.com/v0/{MASTER_BASE_ID}/{SETUP_TABLE_ID}?filterByFormula={{Active}}"
-    data = _api_get(url, {"Authorization": f"Bearer {airtable_token}"})
-    records = data.get("records", [])
-    if not records:
-        raise RuntimeError("No active config found in Setup table")
-    fields = records[0].get("fields", {})
-
-    # Build config dict with clean key names
-    config = {
+def build_config(fields: dict, airtable_token: str, default_base_id: str) -> dict:
+    """Map raw Setup-table field names to the flat config dict the
+    pipeline modules consume. Shared by the live loader and dry-run mode."""
+    return {
         # Airtable
         "airtable_token": airtable_token,
-        "base_id": fields.get("Airtable Base ID", MASTER_BASE_ID),
+        "base_id": fields.get("Airtable Base ID", default_base_id),
         "table_create": fields.get("Table Create ID", ""),
         "table_ideas": fields.get("Table Ideas ID", ""),
         "table_x": fields.get("Table X ID", ""),
@@ -86,21 +132,21 @@ def load_config(airtable_token: str) -> dict:
         # Local paths
         "videos_dir": str(VIDEOS_DIR),
     }
-    return config
 
 
-def get_airtable_token() -> str:
-    """Get the Airtable token. Checks env file in project root, then parent dirs."""
-    # Check for .env in common locations
-    search_paths = [
-        PROJECT_DIR / ".env",
-        PROJECT_DIR.parent.parent / ".env",  # Claude Folder/.env
-    ]
-    for env_path in search_paths:
-        if env_path.exists():
-            with open(env_path) as f:
-                for line in f:
-                    line = line.strip()
-                    if line.startswith("AIRTABLE_PERSONAL_ACCESS_TOKEN="):
-                        return line.split("=", 1)[1].strip()
-    raise RuntimeError("No AIRTABLE_PERSONAL_ACCESS_TOKEN found in .env")
+def load_config(settings: dict = None) -> dict:
+    """Load config from the Airtable Setup table (first Active record)."""
+    settings = settings or get_settings()
+    url = (
+        f"https://api.airtable.com/v0/{settings['base_id']}"
+        f"/{settings['setup_table_id']}?filterByFormula={{Active}}"
+    )
+    data = _api_get(url, {"Authorization": f"Bearer {settings['token']}"})
+    records = data.get("records", [])
+    if not records:
+        raise RuntimeError(
+            "No active config found in the Setup table. Make sure exactly "
+            "one record has the Active checkbox checked."
+        )
+    fields = records[0].get("fields", {})
+    return build_config(fields, settings["token"], settings["base_id"])

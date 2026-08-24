@@ -10,12 +10,13 @@ Usage:
     python3 content_mate.py publish             # Publish all "Schedule" videos
     python3 content_mate.py auto                # Full pipeline: scrape + create 5 + publish
     python3 content_mate.py status              # Show pipeline status
+    python3 content_mate.py <command> --dry-run # Show what would happen, no network calls
 """
 
 import sys
 import argparse
 from datetime import datetime
-from config import get_airtable_token, load_config
+from config import load_config
 from airtable_utils import AirtableClient
 
 
@@ -112,6 +113,9 @@ Commands:
   publish             Publish all "Schedule" videos
   auto [--count N]    Full pipeline: scrape + create N + publish (default: 5)
   status              Show pipeline status
+
+Add --dry-run to any command to print what would happen using the bundled
+examples/config.example.json — no Airtable token or network access needed.
         """
     )
     parser.add_argument("command", choices=["scrape", "create", "publish", "auto", "status"],
@@ -120,12 +124,24 @@ Commands:
                        help="Specific idea record ID (for create command)")
     parser.add_argument("--count", type=int, default=5,
                        help="Number of videos to create in auto mode (default: 5)")
+    parser.add_argument("--dry-run", action="store_true",
+                       help="Print the execution plan against examples/config.example.json "
+                            "without any Airtable or network calls")
 
     args = parser.parse_args()
 
-    # Load config
-    token = get_airtable_token()
-    config = load_config(token)
+    if args.dry_run:
+        from dry_run import load_dry_run_config, run_dry_run
+        config = load_dry_run_config()
+        run_dry_run(args.command, config, idea_id=args.idea_id, count=args.count)
+        return
+
+    # Load live config (env vars → Airtable Setup table)
+    try:
+        config = load_config()
+    except RuntimeError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     if args.command == "scrape":
         cmd_scrape(config)
